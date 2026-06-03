@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>亲子互动日历 · 2026年7月</title>
+    <style>
+      :root{
+        --accent: #ff7a00; /* 橙色手绘对号主色 */
+        --ui-bg: rgba(255,255,255,.78);
+        --ui-border: rgba(0,0,0,.08);
+        --shadow: 0 8px 24px rgba(0,0,0,.15);
+      }
+
+      *{ box-sizing: border-box; }
+      html, body{ height:100%; }
+      body{
+        margin:0;
+        font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: #0b1a24;
+        color: #111;
+      }
+
+      .app{
+        min-height: 100%;
+        display:flex;
+        flex-direction:column;
+        align-items:center;
+        padding: 12px 12px 20px;
+        gap: 10px;
+      }
+
+      .topbar{
+        width: min(1100px, 100%);
+        display:flex;
+        gap: 8px;
+        align-items:center;
+        justify-content:space-between;
+        padding: 10px 10px;
+        background: var(--ui-bg);
+        border: 1px solid var(--ui-border);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
+
+      .segmented{
+        display:flex;
+        gap: 6px;
+        padding: 6px;
+        border-radius: 12px;
+        background: rgba(0,0,0,.04);
+      }
+      .segmented button{
+        appearance:none;
+        border: 0;
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 14px;
+        background: transparent;
+        cursor:pointer;
+        color:#333;
+        white-space:nowrap;
+      }
+      .segmented button[aria-pressed="true"]{
+        background: #fff;
+        box-shadow: 0 2px 10px rgba(0,0,0,.08);
+        color: #111;
+        font-weight: 650;
+      }
+      .hint{
+        font-size: 13px;
+        color:#333;
+        line-height: 1.25;
+        text-align:right;
+      }
+
+      .stage{
+        width: min(1100px, 100%);
+        border-radius: 18px;
+        overflow:hidden;
+        box-shadow: var(--shadow);
+        background: #000;
+      }
+
+      /* 背景图容器：用 aspect-ratio 让移动端自适应 */
+      .canvas{
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9; /* 两张背景图均为 1024x576 */
+        background: #000;
+      }
+      .canvas img{
+        position:absolute;
+        inset:0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        user-select:none;
+        -webkit-user-drag:none;
+        pointer-events:none; /* 点击事件交给覆盖层 */
+      }
+
+      /* 覆盖可点击网格（仅日期区域：7列 x 5行） */
+      .grid{
+        position:absolute;
+        /* 下面四个值用于对齐你现有的日历格子区域（百分比基于整张图） */
+        left: 8.7%;
+        top: 26.0%;
+        width: 82.9%;
+        height: 62.3%;
+        display:grid;
+        grid-template-columns: repeat(7, 1fr);
+        grid-template-rows: repeat(5, 1fr);
+        gap: 0;
+        touch-action: manipulation;
+      }
+
+      .cell{
+        position:relative;
+        border: 0;
+        background: transparent;
+        cursor:pointer;
+        padding: 0;
+      }
+      .cell[disabled]{
+        cursor: default;
+      }
+
+      .check{
+        position:absolute;
+        inset: 0;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        opacity: 0;
+        transform: scale(.92) rotate(-6deg);
+        transition: opacity .12s ease, transform .12s ease;
+        pointer-events:none;
+      }
+      .cell[data-checked="true"] .check{
+        opacity: 1;
+        transform: scale(1) rotate(-6deg);
+      }
+
+      .check svg{
+        width: min(58%, 64px);
+        height: auto;
+        filter: drop-shadow(0 2px 2px rgba(0,0,0,.18));
+      }
+
+      /* 可选：开发对齐辅助（需要时把 data-debug="true" 加到 body 上） */
+      body[data-debug="true"] .grid{
+        outline: 2px dashed rgba(255,255,255,.8);
+        background: rgba(255, 255, 255, .08);
+      }
+      body[data-debug="true"] .cell{
+        outline: 1px dashed rgba(255,255,255,.55);
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="app" id="app">
+      <div class="topbar">
+        <div class="segmented" role="group" aria-label="版本切换">
+          <button id="btn-6-12" aria-pressed="true" type="button">6–12岁版</button>
+          <button id="btn-12-18" aria-pressed="false" type="button">12–18岁版</button>
+        </div>
+        <div class="hint">
+          点击日历格子可打勾/取消<br />
+          勾选会自动在本机保存
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="canvas" id="canvas">
+          <img id="bg" alt="亲子互动日历背景图" src="./assets/bg_6-12.png" />
+          <div class="grid" id="grid" aria-label="日历可点击区域"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      /**
+       * 配置区：需要适配其它月份/图片时，主要改这里
+       */
+      const CONFIG = {
+        year: 2026,
+        month: 7, // 1-12
+        // 两套背景图
+        variants: {
+          "6-12": { label: "6–12岁版", bg: "./assets/bg_6-12.png" },
+          "12-18": { label: "12–18岁版", bg: "./assets/bg_12-18.png" }
+        },
+        // 点击网格：7列 x 5行（仅日期区域，不含星期标题行）
+        cols: 7,
+        rows: 5
+      };
+
+      const STORAGE_KEY = `calendar_checks_${CONFIG.year}_${String(CONFIG.month).padStart(2, "0")}`;
+
+      const elBg = document.getElementById("bg");
+      const elGrid = document.getElementById("grid");
+      const btn612 = document.getElementById("btn-6-12");
+      const btn1218 = document.getElementById("btn-12-18");
+
+      let currentVariant = "6-12";
+      let state = loadState();
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return { variant: currentVariant, checked: {} };
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== "object") throw new Error("bad state");
+          if (!parsed.checked || typeof parsed.checked !== "object") parsed.checked = {};
+          return parsed;
+        } catch {
+          return { variant: currentVariant, checked: {} };
+        }
+      }
+
+      function saveState() {
+        const toSave = { ...state, variant: currentVariant };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+      }
+
+      function daysInMonth(year, month1to12) {
+        return new Date(year, month1to12, 0).getDate();
+      }
+
+      function firstWeekday(year, month1to12) {
+        // 0=周日 ... 6=周六
+        return new Date(year, month1to12 - 1, 1).getDay();
+      }
+
+      function checkId(variant, day) {
+        return `${variant}:${String(day).padStart(2, "0")}`;
+      }
+
+      function isChecked(variant, day) {
+        return Boolean(state.checked[checkId(variant, day)]);
+      }
+
+      function setChecked(variant, day, value) {
+        const id = checkId(variant, day);
+        if (value) state.checked[id] = 1;
+        else delete state.checked[id];
+        saveState();
+      }
+
+      function makeCheckSvg() {
+        // 轻微手绘感：两段不同粗细的描边叠加
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("viewBox", "0 0 120 90");
+        svg.setAttribute("aria-hidden", "true");
+
+        const path1 = document.createElementNS(svgNS, "path");
+        path1.setAttribute("d", "M18 50 L45 74 L102 16");
+        path1.setAttribute("fill", "none");
+        path1.setAttribute("stroke", "rgba(255,255,255,.45)");
+        path1.setAttribute("stroke-width", "16");
+        path1.setAttribute("stroke-linecap", "round");
+        path1.setAttribute("stroke-linejoin", "round");
+
+        const path2 = document.createElementNS(svgNS, "path");
+        path2.setAttribute("d", "M18 50 L45 74 L102 16");
+        path2.setAttribute("fill", "none");
+        path2.setAttribute("stroke", getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#ff7a00");
+        path2.setAttribute("stroke-width", "12");
+        path2.setAttribute("stroke-linecap", "round");
+        path2.setAttribute("stroke-linejoin", "round");
+
+        svg.appendChild(path1);
+        svg.appendChild(path2);
+        return svg;
+      }
+
+      function buildGrid() {
+        elGrid.innerHTML = "";
+
+        const totalDays = daysInMonth(CONFIG.year, CONFIG.month);
+        const start = firstWeekday(CONFIG.year, CONFIG.month); // 0..6
+
+        // 仅显示 5 行，确保当月能容纳：需要 (start + totalDays) <= 35
+        if (start + totalDays > CONFIG.cols * CONFIG.rows) {
+          console.warn("当前配置 rows=5 不足以容纳该月份。请把 CONFIG.rows 调大。");
+        }
+
+        const cells = CONFIG.cols * CONFIG.rows;
+        for (let i = 0; i < cells; i++) {
+          const day = i - start + 1;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cell";
+
+          if (day < 1 || day > totalDays) {
+            btn.disabled = true;
+            btn.setAttribute("aria-label", "空白");
+          } else {
+            btn.setAttribute("aria-label", `${CONFIG.year}年${CONFIG.month}月${day}日，点击标记完成/取消`);
+            btn.dataset.day = String(day);
+            btn.addEventListener("click", () => {
+              const next = !isChecked(currentVariant, day);
+              setChecked(currentVariant, day, next);
+              renderChecks();
+            });
+          }
+
+          const checkWrap = document.createElement("div");
+          checkWrap.className = "check";
+          checkWrap.appendChild(makeCheckSvg());
+          btn.appendChild(checkWrap);
+
+          elGrid.appendChild(btn);
+        }
+      }
+
+      function renderChecks() {
+        const buttons = elGrid.querySelectorAll(".cell");
+        for (const btn of buttons) {
+          const day = Number(btn.dataset.day || "0");
+          if (!day) continue;
+          btn.dataset.checked = isChecked(currentVariant, day) ? "true" : "false";
+        }
+      }
+
+      function setVariant(variantKey) {
+        if (!CONFIG.variants[variantKey]) return;
+        currentVariant = variantKey;
+        elBg.src = CONFIG.variants[variantKey].bg;
+
+        btn612.setAttribute("aria-pressed", String(variantKey === "6-12"));
+        btn1218.setAttribute("aria-pressed", String(variantKey === "12-18"));
+
+        renderChecks();
+        saveState();
+      }
+
+      btn612.addEventListener("click", () => setVariant("6-12"));
+      btn1218.addEventListener("click", () => setVariant("12-18"));
+
+      // 初始化
+      buildGrid();
+      // 恢复上次打开的版本（如果有）
+      if (state && state.variant && CONFIG.variants[state.variant]) {
+        currentVariant = state.variant;
+      }
+      setVariant(currentVariant);
+      renderChecks();
+    </script>
+  </body>
+</html>
+
